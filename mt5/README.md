@@ -48,6 +48,22 @@ See `INSTALL_ON_LAPTOP.txt` in the zip for the full walkthrough.
 
 Use a different **Magic number** per chart if several EAs run together.
 
+## Indicator: see what the BTC Scalper is planning
+
+`MQL5/Indicators/PulseDesk/PulseDesk_BTC_Scalper.mq5` mirrors the dashboard's
+**BTC Scalper M5 (experimental)** rules. Display only; it never trades. It draws
+EMA 9/21/200, arrows where the bot's rules fired, a panel saying what the bot
+waits for, and the planned (or live) stop, take profit and breakeven levels.
+
+Install into every MT5 on this PC and compile:
+
+```powershell
+& .\mt5\install-indicator.ps1
+```
+
+Then in MT5 open a **BTCUSDm M5** chart and drag **Indicators → PulseDesk →
+PulseDesk_BTC_Scalper** onto it.
+
 ## Share zip
 
 Build/update the zip from the repo root:
