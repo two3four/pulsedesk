@@ -67,8 +67,10 @@ function money(n: number | undefined) {
   })}`;
 }
 
-function timeAgo(ts: number) {
-  const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+/** `now` comes from client state (null during server render) so SSR and hydration match. */
+function timeAgo(ts: number, now: number | null) {
+  if (now == null) return "";
+  const s = Math.max(0, Math.floor((now - ts) / 1000));
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   return `${Math.floor(s / 3600)}h`;
@@ -81,6 +83,17 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
   const [note, setNote] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
+  // Client-only clock for "time ago" labels; null on the server to avoid hydration mismatches.
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const tickClock = () => setNow(Date.now());
+    const first = setTimeout(tickClock, 0);
+    const id = setInterval(tickClock, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
+  }, []);
 
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
@@ -963,7 +976,7 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
               {desk.logs.map((log) => (
                 <li key={log.id} className="flex gap-3 border-b border-border/40 pb-2">
                   <span className="shrink-0 text-muted-foreground">
-                    {timeAgo(log.time)}
+                    {timeAgo(log.time, now)}
                   </span>
                   <span
                     className={
