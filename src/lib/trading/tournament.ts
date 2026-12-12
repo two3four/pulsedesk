@@ -44,7 +44,7 @@ export async function runTournament(params?: {
           candles = await params.getCandles(
             symbol,
             strategy.timeframe,
-            backtestBars(strategy.timeframe, days),
+            backtestBars(strategy.timeframe, days, strategy.lookback),
           );
         } catch (err) {
           skipped.push({
@@ -54,7 +54,7 @@ export async function runTournament(params?: {
           });
           continue;
         }
-        if (candles.length < SIGNAL_WINDOW + 60) {
+        if (candles.length < (strategy.lookback ?? SIGNAL_WINDOW) + 60) {
           skipped.push({
             strategyId: strategy.id,
             symbol,

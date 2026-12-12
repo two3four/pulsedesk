@@ -1,5 +1,6 @@
+import { atr } from "./indicators";
 import { getSymbol } from "./symbols";
-import type { Position, RiskConfig, Side } from "./types";
+import type { Candle, Position, RiskConfig, Side } from "./types";
 import { unrealizedPnl } from "./risk";
 
 export interface SlUpdate {
@@ -91,6 +92,64 @@ export function computeSmartSl(params: {
   };
 }
 
+/**
+ * ATR trailing stop (the rule that passed the real-history test):
+ * 1) once price is 1R in profit, move the stop to the entry price;
+ * 2) then keep it `atrMult` × ATR(14) behind the best price since entry.
+ * `candles` are recent completed bars of the strategy's timeframe; bars that
+ * closed after the entry set the best price. The stop only ever tightens.
+ */
+export function computeAtrTrail(params: {
+  position: Position;
+  bid: number;
+  ask: number;
+  candles: Candle[];
+  timeframeMs: number;
+  atrMult: number;
+}): SlUpdate | null {
+  const { position, bid, ask, candles, timeframeMs, atrMult } = params;
+  const spec = getSymbol(position.symbol);
+  const isBuy = position.side === "buy";
+  const price = isBuy ? bid : ask;
+  const initialDist = resolveInitialSlDistance(position);
+  if (!(initialDist > 0)) return null;
+  const favourable = isBuy ? price - position.entry : position.entry - price;
+
+  let nextSl = position.sl;
+  let movedToBreakeven = position.slMovedToBreakeven;
+  let trailed = false;
+  let reason = "";
+  const tighter = (cand: number) => (isBuy ? cand > nextSl : cand < nextSl);
+
+  if (!movedToBreakeven && favourable >= initialDist) {
+    if (tighter(position.entry)) nextSl = position.entry;
+    movedToBreakeven = true;
+    reason = "SL → breakeven at +1R";
+  }
+
+  if (movedToBreakeven) {
+    const since = candles.filter((c) => c.time + timeframeMs > position.openTime);
+    const a = atr(candles, 14);
+    if (since.length > 0 && a && a > 0) {
+      const best = isBuy
+        ? Math.max(...since.map((c) => c.high))
+        : Math.min(...since.map((c) => c.low));
+      const cand = isBuy ? best - atrMult * a : best + atrMult * a;
+      if (tighter(cand)) {
+        nextSl = cand;
+        trailed = true;
+        reason = `Trail SL ${atrMult}×ATR behind ${isBuy ? "high" : "low"} ${best.toFixed(spec.digits)}`;
+      }
+    }
+  }
+
+  const rounded = +nextSl.toFixed(spec.digits);
+  if (rounded === position.sl && movedToBreakeven === position.slMovedToBreakeven) {
+    return null;
+  }
+  return { sl: rounded, movedToBreakeven, trailed, reason: reason || "SL updated" };
+}
+
 function resolveInitialSlDistance(position: Position): number {
   const match = /slDist=([0-9.]+)/.exec(position.comment);
   if (match) return Number(match[1]);
@@ -104,12 +163,13 @@ export function hitStopOrTarget(
   sl: number,
   tp: number,
 ): "sl" | "tp" | null {
+  // A level of 0 means "not set" (e.g. trailing-stop trades have no take profit).
   if (side === "buy") {
-    if (bid <= sl) return "sl";
-    if (bid >= tp) return "tp";
+    if (sl > 0 && bid <= sl) return "sl";
+    if (tp > 0 && bid >= tp) return "tp";
   } else {
-    if (ask >= sl) return "sl";
-    if (ask <= tp) return "tp";
+    if (sl > 0 && ask >= sl) return "sl";
+    if (tp > 0 && ask <= tp) return "tp";
   }
   return null;
 }

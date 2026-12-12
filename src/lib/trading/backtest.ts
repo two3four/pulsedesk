@@ -14,7 +14,7 @@ import type {
   Timeframe,
 } from "./types";
 import { DEFAULT_RISK } from "./risk";
-import { computeSmartSl } from "./smart-sl";
+import { computeAtrTrail, computeSmartSl } from "./smart-sl";
 
 /** Bars of lookback each signal sees — the same window the live desk passes. */
 export const SIGNAL_WINDOW = 120;
@@ -36,8 +36,17 @@ export function barsPerDay(timeframe: Timeframe): number {
   }
 }
 
-export function backtestBars(timeframe: Timeframe, days: number): number {
-  return Math.min(days * barsPerDay(timeframe) + SIGNAL_WINDOW, MAX_BACKTEST_BARS);
+export function timeframeMs(timeframe: Timeframe): number {
+  return 86_400_000 / barsPerDay(timeframe);
+}
+
+/** Bars to fetch for `days` of trading plus the strategy's signal lookback. */
+export function backtestBars(
+  timeframe: Timeframe,
+  days: number,
+  lookback = SIGNAL_WINDOW,
+): number {
+  return Math.min(days * barsPerDay(timeframe) + lookback, MAX_BACKTEST_BARS);
 }
 
 /**
@@ -89,7 +98,13 @@ export function backtestStrategy(params: {
     : "simulated";
   const candles =
     params.candles ??
-    generateCandles(symbol, strategy.timeframe, backtestBars(strategy.timeframe, days));
+    generateCandles(
+      symbol,
+      strategy.timeframe,
+      backtestBars(strategy.timeframe, days, strategy.lookback),
+    );
+  const lookback = strategy.lookback ?? SIGNAL_WINDOW;
+  const tfMs = timeframeMs(strategy.timeframe);
 
   let position: Position | null = null;
   let wins = 0;
@@ -136,7 +151,16 @@ export function backtestStrategy(params: {
         closeTrade(hit === "sl" ? open.sl : open.tp);
       } else {
         // 2) Otherwise trail / breakeven on the close, effective from the next bar.
-        const smart = computeSmartSl({ position: open, bid, ask, risk });
+        const smart = strategy.trailAtr
+          ? computeAtrTrail({
+              position: open,
+              bid,
+              ask,
+              candles: candles.slice(Math.max(0, i + 1 - lookback), i + 1),
+              timeframeMs: tfMs,
+              atrMult: strategy.trailAtr,
+            })
+          : computeSmartSl({ position: open, bid, ask, risk });
         if (smart !== null) {
           position = {
             ...open,
@@ -150,7 +174,7 @@ export function backtestStrategy(params: {
 
     if (!position) {
       // Same lookback the live desk gives the strategy.
-      const window = candles.slice(Math.max(0, i + 1 - SIGNAL_WINDOW), i + 1);
+      const window = candles.slice(Math.max(0, i + 1 - lookback), i + 1);
       const signal = generateSignal(params.strategyId, symbol, window);
       if (signal && signal.confidence >= 0.52) {
         const entry = signal.side === "buy" ? ask : bid;
@@ -168,10 +192,13 @@ export function backtestStrategy(params: {
             signal.side === "buy"
               ? entry - signal.slDistance
               : entry + signal.slDistance;
+          // tpDistance 0 = no take profit (trailing-stop strategies).
           const tp =
-            signal.side === "buy"
-              ? entry + signal.tpDistance
-              : entry - signal.tpDistance;
+            signal.tpDistance <= 0
+              ? 0
+              : signal.side === "buy"
+                ? entry + signal.tpDistance
+                : entry - signal.tpDistance;
           position = {
             id: `bt-${i}`,
             accountId: "backtest",
@@ -189,7 +216,7 @@ export function backtestStrategy(params: {
             status: "open",
             slMovedToBreakeven: false,
             trailCount: 0,
-            comment: `slDist=${signal.slDistance}`,
+            comment: `slDist=${signal.slDistance}|${signal.reason}`,
           };
         }
       }

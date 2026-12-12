@@ -8,17 +8,33 @@ import {
 } from "../indicators";
 import type { Candle, Signal, StrategyMeta } from "../types";
 
+/** Tag in the order comment that marks Gold Trend Pullback trades (survives a restart). */
+export const GOLD_TREND_TAG = "GTP";
+
 /**
- * Bots kept after a 45-day / $10k backtest on SIMULATED prices (synthetic OHLC),
- * which says nothing about real performance. Run the tournament with a live MT5
- * account connected to test them on real broker history.
+ * Tested Dec 2026 on real Exness MT5 history with each bar's recorded spread.
+ * Only Gold Trend Pullback passed: chosen on 2022-09..2025-09 data, then run once on
+ * unseen 2025-09..2026-12 data (271 trades, profit factor 1.44, 5 of 6 quarters up).
+ * The other bots lost on 1.4–4 years of history and are kept only for comparison.
  */
 export const STRATEGIES: StrategyMeta[] = [
+  {
+    id: "gold-trend",
+    name: "Gold Trend Pullback",
+    description:
+      "PASSED real-history test. XAUUSD H1: trend = EMA50 vs EMA200; enter when price dips to EMA20 and closes back with the trend. SL 1.5×ATR, no TP: breakeven at +1R, then trail 3×ATR.",
+    symbols: ["XAUUSD"],
+    timeframe: "H1",
+    style: "swing",
+    markets: ["metal"],
+    lookback: 600,
+    trailAtr: 3,
+  },
   {
     id: "gold-pulse",
     name: "Gold Pulse Scalper",
     description:
-      "XAUUSD M5: EMA 8/21 cross or pullback, RSI filter; SL 1.2×ATR, TP 1.8×ATR.",
+      "FAILED real-history test (lost in 6 of 6 periods). XAUUSD M5: EMA 8/21 cross or pullback, RSI filter; SL 1.2×ATR, TP 1.8×ATR.",
     symbols: ["XAUUSD"],
     timeframe: "M5",
     style: "scalp",
@@ -28,7 +44,7 @@ export const STRATEGIES: StrategyMeta[] = [
     id: "btc-thrust",
     name: "BTC Thrust Momentum",
     description:
-      "BTCUSD M15, 24×7: 12-bar breakout or near-breakout with RSI momentum; SL 1.5×ATR, TP 2.4×ATR.",
+      "FAILED real-history test (lost in 8 of 8 periods). BTCUSD M15, 24×7: 12-bar breakout or near-breakout with RSI momentum; SL 1.5×ATR, TP 2.4×ATR.",
     symbols: ["BTCUSD"],
     timeframe: "M15",
     style: "intraday",
@@ -38,7 +54,7 @@ export const STRATEGIES: StrategyMeta[] = [
     id: "fx-rider",
     name: "FX Trend Rider",
     description:
-      "H1 pullbacks on GBPUSD, USDCHF, USDJPY only — losing EURUSD/AUDUSD pairs removed.",
+      "NOT TESTED on long real history (download GBPUSD/USDJPY/USDCHF history in MT5 first). H1 pullbacks on GBPUSD, USDCHF, USDJPY.",
     symbols: ["GBPUSD", "USDJPY", "USDCHF"],
     timeframe: "H1",
     style: "swing",
@@ -48,7 +64,7 @@ export const STRATEGIES: StrategyMeta[] = [
     id: "multi-break",
     name: "Multi-Asset Breakout",
     description:
-      "Breakouts on XAUUSD, NAS100, US500 only — USOIL/XAGUSD removed after losses.",
+      "FAILED real-history test on gold (lost in 7 of 8 periods); indices not tested. Breakouts on XAUUSD, NAS100, US500.",
     symbols: ["XAUUSD", "NAS100", "US500"],
     timeframe: "M15",
     style: "intraday",
@@ -85,6 +101,23 @@ export function generateSignal(
   if (!a || a <= 0) return null;
 
   switch (strategyId) {
+    case "gold-trend": {
+      const e20 = emaSeries(closes, 20);
+      const e50 = emaSeries(closes, 50);
+      const e200 = emaSeries(closes, 200);
+      const i = closes.length - 1;
+      if (e20[i] == null || e50[i] == null || e200[i] == null) return null;
+      const up = e50[i]! > e200[i]! && last.close > e200[i]!;
+      const down = e50[i]! < e200[i]! && last.close < e200[i]!;
+      // Reason stays short: MT5 keeps 26 comment characters and the tag must survive.
+      if (up && last.low <= e20[i]! && last.close > e20[i]! && last.close > last.open) {
+        return mkSignal(symbol, "buy", 0.6, `${GOLD_TREND_TAG} dip buy`, a * 1.5, 0);
+      }
+      if (down && last.high >= e20[i]! && last.close < e20[i]! && last.close < last.open) {
+        return mkSignal(symbol, "sell", 0.6, `${GOLD_TREND_TAG} rally sell`, a * 1.5, 0);
+      }
+      return null;
+    }
     case "gold-pulse": {
       const e8 = emaSeries(closes, 8);
       const e21 = emaSeries(closes, 21);

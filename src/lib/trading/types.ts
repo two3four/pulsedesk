@@ -101,6 +101,13 @@ export interface StrategyMeta {
   timeframe: Timeframe;
   style: "scalp" | "intraday" | "swing";
   markets: string[];
+  /** Bars of history each signal sees (default 120). */
+  lookback?: number;
+  /**
+   * Exit rule. Set: no take profit; stop to breakeven at +1R, then trail this many
+   * ATRs behind the best price since entry. Omit: the pip-based smart SL.
+   */
+  trailAtr?: number;
 }
 
 export interface BacktestResult {

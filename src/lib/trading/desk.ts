@@ -1,4 +1,9 @@
-import { backtestBars, backtestStrategy } from "./backtest";
+import {
+  backtestBars,
+  backtestStrategy,
+  SIGNAL_WINDOW,
+  timeframeMs,
+} from "./backtest";
 import {
   createLocalMt5Broker,
   probeLocalMt5Bridge,
@@ -12,8 +17,13 @@ import {
   MAX_RISK_FRACTION,
   unrealizedPnl,
 } from "./risk";
-import { computeSmartSl, hitStopOrTarget } from "./smart-sl";
-import { generateSignal, getStrategy, STRATEGIES } from "./strategies";
+import { computeAtrTrail, computeSmartSl, hitStopOrTarget } from "./smart-sl";
+import {
+  generateSignal,
+  getStrategy,
+  GOLD_TREND_TAG,
+  STRATEGIES,
+} from "./strategies";
 import { isMarketOpen, SYMBOLS } from "./symbols";
 import { LAST_BACKTEST_LEDGER } from "./backtest-ledger";
 import { runTournament, type CandleSource } from "./tournament";
@@ -124,6 +134,12 @@ function getState(ownerKey: string): DeskState {
       "Pulse Desk online — your accounts stay private to this signed-in session",
     );
     g[globalKey].set(ownerKey, state);
+  }
+  for (const s of STRATEGIES) {
+    if (!state.bots.some((b) => b.strategyId === s.id)) {
+      const bot = defaultBots().find((b) => b.strategyId === s.id)!;
+      state.bots.unshift(bot);
+    }
   }
   return state;
 }
@@ -578,17 +594,79 @@ export async function tickDesk(ownerKey: string) {
     }
   }
 
+  // With a live MT5 account connected, signals come from real completed MT5 candles.
+  // Paper-only sessions keep the simulated feed. A live session never falls back to
+  // simulated prices: if real candles can't be fetched, that symbol is skipped.
+  const liveFeed = slots.find((s) => s.usingLive && s.broker.getCandles);
+  const candleCache = new Map<string, Candle[] | null>();
+  const candlesFor = async (
+    symbol: string,
+    timeframe: Timeframe,
+    count = SIGNAL_WINDOW,
+  ): Promise<Candle[] | null> => {
+    if (!liveFeed) return generateCandles(symbol, timeframe, count);
+    const key = `${symbol}:${timeframe}:${count}`;
+    if (candleCache.has(key)) return candleCache.get(key)!;
+    let candles: Candle[] | null = null;
+    let problem = "";
+    try {
+      const real = await liveFeed.broker.getCandles!(symbol, timeframe, count);
+      if (real.length >= 60) candles = real;
+      else problem = `only ${real.length} candles available`;
+    } catch (err) {
+      problem = err instanceof Error ? err.message : "candle fetch failed";
+    }
+    if (!candles) {
+      const warnKey = `${ownerKey}:${key}`;
+      if (Date.now() - (feedWarnedAt.get(warnKey) ?? 0) > 60_000) {
+        feedWarnedAt.set(warnKey, Date.now());
+        pushLog(
+          state,
+          "error",
+          `No real ${timeframe} candles for ${symbol} (${problem}) — skipping signals. Restart the MT5 bridge if this persists.`,
+        );
+      }
+    }
+    candleCache.set(key, candles);
+    return candles;
+  };
+
   // Manage open positions on every account
   for (const slot of slots) {
     const open = await slot.broker.listPositions();
     for (const pos of open) {
       const q = await slot.broker.getQuote(pos.symbol);
-      const smart = computeSmartSl({
-        position: pos,
-        bid: q.bid,
-        ask: q.ask,
-        risk: state.risk,
-      });
+      // Trailing-stop strategies (identified by id, or by the comment tag after a restart).
+      const posStrategy =
+        STRATEGIES.find((s) => s.id === pos.strategyId) ??
+        (pos.comment.includes(`|${GOLD_TREND_TAG}`)
+          ? STRATEGIES.find((s) => s.id === "gold-trend")
+          : undefined);
+      let smart: ReturnType<typeof computeSmartSl> = null;
+      if (posStrategy?.trailAtr) {
+        const bars = await candlesFor(
+          pos.symbol,
+          posStrategy.timeframe,
+          posStrategy.lookback ?? SIGNAL_WINDOW,
+        );
+        if (bars) {
+          smart = computeAtrTrail({
+            position: pos,
+            bid: q.bid,
+            ask: q.ask,
+            candles: bars,
+            timeframeMs: timeframeMs(posStrategy.timeframe),
+            atrMult: posStrategy.trailAtr,
+          });
+        }
+      } else {
+        smart = computeSmartSl({
+          position: pos,
+          bid: q.bid,
+          ask: q.ask,
+          risk: state.risk,
+        });
+      }
       if (smart) {
         await slot.broker.modifySl(pos.id, smart.sl);
         pos.sl = smart.sl;
@@ -637,41 +715,7 @@ export async function tickDesk(ownerKey: string) {
   // Paper-only sessions can simulate weekend FX/metal fills; live MT5 respects sessions
   const paperOnly = slots.length > 0 && slots.every((s) => !s.usingLive);
 
-  // With a live MT5 account connected, signals come from real completed MT5 candles.
-  // Paper-only sessions keep the simulated feed. A live session never falls back to
-  // simulated prices: if real candles can't be fetched, that symbol is skipped.
-  const liveFeed = slots.find((s) => s.usingLive && s.broker.getCandles);
-  const candleCache = new Map<string, Candle[] | null>();
-  const candlesFor = async (
-    symbol: string,
-    timeframe: Timeframe,
-  ): Promise<Candle[] | null> => {
-    if (!liveFeed) return generateCandles(symbol, timeframe, 120);
-    const key = `${symbol}:${timeframe}`;
-    if (candleCache.has(key)) return candleCache.get(key)!;
-    let candles: Candle[] | null = null;
-    let problem = "";
-    try {
-      const real = await liveFeed.broker.getCandles!(symbol, timeframe, 120);
-      if (real.length >= 60) candles = real;
-      else problem = `only ${real.length} candles available`;
-    } catch (err) {
-      problem = err instanceof Error ? err.message : "candle fetch failed";
-    }
-    if (!candles) {
-      const warnKey = `${ownerKey}:${key}`;
-      if (Date.now() - (feedWarnedAt.get(warnKey) ?? 0) > 60_000) {
-        feedWarnedAt.set(warnKey, Date.now());
-        pushLog(
-          state,
-          "error",
-          `No real ${timeframe} candles for ${symbol} (${problem}) — skipping signals. Restart the MT5 bridge if this persists.`,
-        );
-      }
-    }
-    candleCache.set(key, candles);
-    return candles;
-  };
+
 
   for (const bot of running) {
     bot.lastTick = Date.now();
@@ -680,7 +724,11 @@ export async function tickDesk(ownerKey: string) {
       if (!isMarketOpen(symbol, Date.now(), { ignoreSession: paperOnly })) continue;
 
       const strategy = getStrategy(bot.strategyId);
-      const candles = await candlesFor(symbol, strategy.timeframe);
+      const candles = await candlesFor(
+        symbol,
+        strategy.timeframe,
+        strategy.lookback ?? SIGNAL_WINDOW,
+      );
       if (!candles) continue;
       const barTime = candles[candles.length - 1]!.time;
       const barKey = `${ownerKey}:${bot.id}:${symbol}`;
@@ -724,10 +772,13 @@ export async function tickDesk(ownerKey: string) {
           signal.side === "buy"
             ? entry - signal.slDistance
             : entry + signal.slDistance;
+        // tpDistance 0 = no take profit (trailing-stop strategies).
         const tp =
-          signal.side === "buy"
-            ? entry + signal.tpDistance
-            : entry - signal.tpDistance;
+          signal.tpDistance <= 0
+            ? 0
+            : signal.side === "buy"
+              ? entry + signal.tpDistance
+              : entry - signal.tpDistance;
 
         let pos: Position;
         try {
@@ -813,7 +864,11 @@ export async function backtestOne(
     ? await getCandles(
         symbol,
         getStrategy(strategyId).timeframe,
-        backtestBars(getStrategy(strategyId).timeframe, days),
+        backtestBars(
+        getStrategy(strategyId).timeframe,
+        days,
+        getStrategy(strategyId).lookback,
+      ),
       )
     : undefined;
   return backtestStrategy({
