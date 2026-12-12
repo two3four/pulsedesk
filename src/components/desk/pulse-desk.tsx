@@ -9,9 +9,11 @@ import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import type { DeskSnapshot, Position } from "@/lib/trading/client-types";
 
+// Suggestions only: the server field accepts any name, since Exness keeps adding servers.
+// The exact name is shown in MT5 under File → Login to Trade Account.
 const EXNESS_SERVERS = [
-  "Exness-MT5Trial8",
-  "Exness-MT5Trial9",
+  ...Array.from({ length: 30 }, (_, i) => `Exness-MT5Trial${i + 1}`),
+  "Exness-MT5Trial",
   "Exness-MT5Real",
   "Exness-MT5Real2",
   "Exness-MT5Real3",
@@ -82,7 +84,7 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
 
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
-  const [server, setServer] = useState(EXNESS_SERVERS[0]!);
+  const [server, setServer] = useState("");
   const [mode, setMode] = useState<"demo" | "real">("demo");
   const [forcePaper, setForcePaper] = useState(false);
   const [terminalPath, setTerminalPath] = useState("");
@@ -488,18 +490,24 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
               </div>
               <div className="space-y-1">
                 <Label htmlFor="server">Server</Label>
-                <select
+                <Input
                   id="server"
-                  className="flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-sm"
+                  list="exness-servers"
+                  placeholder="e.g. Exness-MT5Trial15"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={server}
                   onChange={(e) => setServer(e.target.value)}
-                >
+                  className="font-mono"
+                />
+                <datalist id="exness-servers">
                   {EXNESS_SERVERS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
+                    <option key={s} value={s} />
                   ))}
-                </select>
+                </datalist>
+                <p className="text-xs text-muted-foreground">
+                  Type it exactly as MT5 shows it (File → Login to Trade Account).
+                </p>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="acct-risk">Risk % for this account</Label>
