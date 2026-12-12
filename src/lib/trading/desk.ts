@@ -21,7 +21,6 @@ import { computeAtrTrail, computeSmartSl, hitStopOrTarget } from "./smart-sl";
 import {
   generateSignal,
   getStrategy,
-  GOLD_TREND_TAG,
   STRATEGIES,
 } from "./strategies";
 import { isMarketOpen, SYMBOLS } from "./symbols";
@@ -639,9 +638,9 @@ export async function tickDesk(ownerKey: string) {
       // Trailing-stop strategies (identified by id, or by the comment tag after a restart).
       const posStrategy =
         STRATEGIES.find((s) => s.id === pos.strategyId) ??
-        (pos.comment.includes(`|${GOLD_TREND_TAG}`)
-          ? STRATEGIES.find((s) => s.id === "gold-trend")
-          : undefined);
+        STRATEGIES.find(
+          (s) => s.commentTag && pos.comment.includes(`|${s.commentTag}`),
+        );
       let smart: ReturnType<typeof computeSmartSl> = null;
       if (posStrategy?.trailAtr) {
         const bars = await candlesFor(

@@ -10,6 +10,105 @@ import type { Candle, Signal, StrategyMeta } from "../types";
 
 /** Tag in the order comment that marks Gold Trend Pullback trades (survives a restart). */
 export const GOLD_TREND_TAG = "GTP";
+/** Tag in the order comment that marks Gold Confluence trades. */
+export const GOLD_CONFLUENCE_TAG = "GCF";
+
+/** Swing points: bar j is a pivot high/low if it beats `k` bars on each side. */
+function swingPivots(candles: Candle[], k: number) {
+  const highs: number[] = [];
+  const lows: number[] = [];
+  for (let j = k; j < candles.length - k; j++) {
+    let isHigh = true;
+    let isLow = true;
+    for (let m = j - k; m <= j + k; m++) {
+      if (m === j) continue;
+      if (candles[m]!.high >= candles[j]!.high) isHigh = false;
+      if (candles[m]!.low <= candles[j]!.low) isLow = false;
+    }
+    if (isHigh) highs.push(j);
+    if (isLow) lows.push(j);
+  }
+  return { highs, lows };
+}
+
+/** Last index in an ascending list that is <= limit, or -1. */
+function lastAtOrBefore(list: number[], limit: number): number {
+  for (let m = list.length - 1; m >= 0; m--) if (list[m]! <= limit) return m;
+  return -1;
+}
+
+/**
+ * Gold Confluence: trend + EMA20 pullback + Fibonacci 38.2–61.8% retracement of
+ * the last swing + an older swing high/low (horizontal S/R) near the touch.
+ */
+function confluenceSignal(
+  symbol: string,
+  candles: Candle[],
+  closes: number[],
+  a: number,
+): Signal | null {
+  const K = 5; // swing strength (bars each side)
+  const FIB_MIN = 0.382;
+  const FIB_MAX = 0.618;
+  const SR_TOLERANCE = 0.5; // × ATR
+  const e20 = emaSeries(closes, 20);
+  const e50 = emaSeries(closes, 50);
+  const e200 = emaSeries(closes, 200);
+  const i = closes.length - 1;
+  if (e20[i] == null || e50[i] == null || e200[i] == null) return null;
+  const x = candles[i]!;
+  const up = e50[i]! > e200[i]! && x.close > e200[i]!;
+  const down = e50[i]! < e200[i]! && x.close < e200[i]!;
+  if (!up && !down) return null;
+
+  const { highs, lows } = swingPivots(candles, K);
+  const confirmed = i - K; // a pivot needs K later bars before it is known
+  const nearOldLevel = (price: number, skip: number[]) => {
+    for (const list of [highs, lows]) {
+      for (let m = lastAtOrBefore(list, confirmed); m >= 0 && list[m]! >= i - 400; m--) {
+        const j = list[m]!;
+        if (skip.includes(j)) continue;
+        const level = list === highs ? candles[j]!.high : candles[j]!.low;
+        if (Math.abs(level - price) <= SR_TOLERANCE * a) return true;
+      }
+    }
+    return false;
+  };
+
+  if (up) {
+    if (!(x.close > x.open)) return null;
+    const hIdx = lastAtOrBefore(highs, confirmed);
+    if (hIdx < 0) return null;
+    const H = highs[hIdx]!;
+    const lIdx = lastAtOrBefore(lows, H - 1);
+    if (lIdx < 0) return null;
+    const L = lows[lIdx]!;
+    const swingHigh = candles[H]!.high;
+    const swingLow = candles[L]!.low;
+    if (swingHigh <= swingLow || i - H > 60 || x.low <= swingLow) return null;
+    const emaTouch = x.low <= e20[i]! + 0.25 * a && x.close > e20[i]!;
+    const retrace = (swingHigh - x.low) / (swingHigh - swingLow);
+    const fib = retrace >= FIB_MIN && retrace <= FIB_MAX;
+    if (!emaTouch || !fib || !nearOldLevel(x.low, [H, L])) return null;
+    return mkSignal(symbol, "buy", 0.62, `${GOLD_CONFLUENCE_TAG} buy`, a * 1.5, 0);
+  }
+
+  if (!(x.close < x.open)) return null;
+  const lIdx = lastAtOrBefore(lows, confirmed);
+  if (lIdx < 0) return null;
+  const L = lows[lIdx]!;
+  const hIdx = lastAtOrBefore(highs, L - 1);
+  if (hIdx < 0) return null;
+  const H = highs[hIdx]!;
+  const swingHigh = candles[H]!.high;
+  const swingLow = candles[L]!.low;
+  if (swingHigh <= swingLow || i - L > 60 || x.high >= swingHigh) return null;
+  const emaTouch = x.high >= e20[i]! - 0.25 * a && x.close < e20[i]!;
+  const retrace = (x.high - swingLow) / (swingHigh - swingLow);
+  const fib = retrace >= FIB_MIN && retrace <= FIB_MAX;
+  if (!emaTouch || !fib || !nearOldLevel(x.high, [H, L])) return null;
+  return mkSignal(symbol, "sell", 0.62, `${GOLD_CONFLUENCE_TAG} sell`, a * 1.5, 0);
+}
 
 /**
  * Tested Dec 2026 on real Exness MT5 history with each bar's recorded spread.
@@ -29,6 +128,20 @@ export const STRATEGIES: StrategyMeta[] = [
     markets: ["metal"],
     lookback: 600,
     trailAtr: 3,
+    commentTag: GOLD_TREND_TAG,
+  },
+  {
+    id: "gold-confluence",
+    name: "Gold Confluence (Trend+EMA+S/R+Fib)",
+    description:
+      "PASSED real-history test. XAUUSD H1, all four must agree: trend (EMA50 vs EMA200), pullback to EMA20, a 38.2–61.8% Fibonacci retracement of the last swing, and an old swing high/low within 0.5×ATR. SL 1.5×ATR, no TP: breakeven at +1R, then trail 3×ATR. Fewer, higher-quality trades than Gold Trend Pullback.",
+    symbols: ["XAUUSD"],
+    timeframe: "H1",
+    style: "swing",
+    markets: ["metal"],
+    lookback: 600,
+    trailAtr: 3,
+    commentTag: GOLD_CONFLUENCE_TAG,
   },
   {
     id: "gold-pulse",
@@ -101,6 +214,8 @@ export function generateSignal(
   if (!a || a <= 0) return null;
 
   switch (strategyId) {
+    case "gold-confluence":
+      return confluenceSignal(symbol, candles, closes, a);
     case "gold-trend": {
       const e20 = emaSeries(closes, 20);
       const e50 = emaSeries(closes, 50);

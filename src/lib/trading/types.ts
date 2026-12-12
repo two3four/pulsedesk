@@ -108,6 +108,8 @@ export interface StrategyMeta {
    * ATRs behind the best price since entry. Omit: the pip-based smart SL.
    */
   trailAtr?: number;
+  /** Short tag put in order comments, so trades are recognised after a restart. */
+  commentTag?: string;
 }
 
 export interface BacktestResult {
