@@ -12,6 +12,8 @@ import type { Candle, Signal, StrategyMeta } from "../types";
 export const GOLD_TREND_TAG = "GTP";
 /** Tag in the order comment that marks Gold Confluence trades. */
 export const GOLD_CONFLUENCE_TAG = "GCF";
+/** Tag in the order comment that marks BTC Scalper trades. */
+export const BTC_SCALPER_TAG = "BSC";
 
 /** Swing points: bar j is a pivot high/low if it beats `k` bars on each side. */
 function swingPivots(candles: Candle[], k: number) {
@@ -144,6 +146,19 @@ export const STRATEGIES: StrategyMeta[] = [
     commentTag: GOLD_CONFLUENCE_TAG,
   },
   {
+    id: "btc-scalper",
+    name: "BTC Scalper M5 (experimental)",
+    description:
+      "EXPERIMENT — weak evidence. BTCUSD M5, 24×7: EMA9 crosses EMA21 in the direction of EMA200. SL 2×ATR, no TP: breakeven at +1R, then trail 2×ATR. Real-data test (Oct–Dec 2026): unseen 3 weeks PF 1.35, ~5 trades/day; training only PF 1.12. 1-minute versions and trading every minute all lost. Demo only.",
+    symbols: ["BTCUSD"],
+    timeframe: "M5",
+    style: "scalp",
+    markets: ["crypto"],
+    lookback: 600,
+    trailAtr: 2,
+    commentTag: BTC_SCALPER_TAG,
+  },
+  {
     id: "gold-pulse",
     name: "Gold Pulse Scalper",
     description:
@@ -216,6 +231,21 @@ export function generateSignal(
   switch (strategyId) {
     case "gold-confluence":
       return confluenceSignal(symbol, candles, closes, a);
+    case "btc-scalper": {
+      const e9 = emaSeries(closes, 9);
+      const e21 = emaSeries(closes, 21);
+      const e200 = emaSeries(closes, 200);
+      const i = closes.length - 1;
+      if (e9[i] == null || e21[i] == null || e9[i - 1] == null || e21[i - 1] == null || e200[i] == null)
+        return null;
+      if (e9[i - 1]! <= e21[i - 1]! && e9[i]! > e21[i]! && last.close > e200[i]!) {
+        return mkSignal(symbol, "buy", 0.55, `${BTC_SCALPER_TAG} buy`, a * 2, 0);
+      }
+      if (e9[i - 1]! >= e21[i - 1]! && e9[i]! < e21[i]! && last.close < e200[i]!) {
+        return mkSignal(symbol, "sell", 0.55, `${BTC_SCALPER_TAG} sell`, a * 2, 0);
+      }
+      return null;
+    }
     case "gold-trend": {
       const e20 = emaSeries(closes, 20);
       const e50 = emaSeries(closes, 50);
