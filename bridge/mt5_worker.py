@@ -231,9 +231,10 @@ def handle(cmd: dict) -> None:
         lots = float(cmd["lots"])
         sl = float(cmd.get("sl") or 0)
         tp = float(cmd.get("tp") or 0)
-        # MT5 rejects non-ASCII comments ("Invalid comment argument") and keeps 31 chars.
+        # MT5 rejects non-ASCII and over-long comments ("Invalid comment argument"):
+        # 26 ASCII chars pass order_check on Exness, 31 do not.
         raw_comment = str(cmd.get("comment") or "PulseDesk")
-        comment = "".join(ch for ch in raw_comment if 32 <= ord(ch) < 127)[:31] or "PulseDesk"
+        comment = "".join(ch for ch in raw_comment if 32 <= ord(ch) < 127)[:26] or "PulseDesk"
         magic = int(cmd.get("magic") or 240812)
         broker_symbol = resolve_symbol(symbol)
         if not broker_symbol:

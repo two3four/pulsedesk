@@ -684,7 +684,7 @@ export async function tickDesk(ownerKey: string) {
             botId: bot.id,
             strategyId: bot.strategyId,
             // Smart SL reads slDist back from the MT5 comment; keep it short.
-            comment: `slDist=${+signal.slDistance.toFixed(5)}|${signal.reason}`,
+            comment: `slDist=${+signal.slDistance.toPrecision(5)}|${signal.reason}`,
           });
         } catch (err) {
           // Show the rejection in the desk log (once a minute) instead of failing the whole tick.
