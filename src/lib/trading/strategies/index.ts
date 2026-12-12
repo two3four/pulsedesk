@@ -149,7 +149,7 @@ export const STRATEGIES: StrategyMeta[] = [
     id: "btc-scalper",
     name: "BTC Scalper M5 (experimental)",
     description:
-      "EXPERIMENT — weak evidence. BTCUSD M5, 24×7: EMA9 crosses EMA21 in the direction of EMA200. SL 2×ATR, no TP: breakeven at +1R, then trail 2×ATR. Real-data test (Oct–Dec 2026): unseen 3 weeks PF 1.35, ~5 trades/day; training only PF 1.12. 1-minute versions and trading every minute all lost. Demo only.",
+      "EXPERIMENT — weak evidence. BTCUSD M5, 24×7: EMA9 crosses EMA21 in the direction of EMA200. SL 2×ATR; quick profit: TP at 1.5R (3×ATR), breakeven at +1R, then trail 2×ATR. Real-data test (Oct–Dec 2026): unseen 3 weeks PF 1.42, ~5 trades/day; training only PF 1.09. TP at 0.5R lost money. 1-minute versions and trading every minute all lost. Demo only.",
     symbols: ["BTCUSD"],
     timeframe: "M5",
     style: "scalp",
@@ -239,10 +239,10 @@ export function generateSignal(
       if (e9[i] == null || e21[i] == null || e9[i - 1] == null || e21[i - 1] == null || e200[i] == null)
         return null;
       if (e9[i - 1]! <= e21[i - 1]! && e9[i]! > e21[i]! && last.close > e200[i]!) {
-        return mkSignal(symbol, "buy", 0.55, `${BTC_SCALPER_TAG} buy`, a * 2, 0);
+        return mkSignal(symbol, "buy", 0.55, `${BTC_SCALPER_TAG} buy`, a * 2, a * 3);
       }
       if (e9[i - 1]! >= e21[i - 1]! && e9[i]! < e21[i]! && last.close < e200[i]!) {
-        return mkSignal(symbol, "sell", 0.55, `${BTC_SCALPER_TAG} sell`, a * 2, 0);
+        return mkSignal(symbol, "sell", 0.55, `${BTC_SCALPER_TAG} sell`, a * 2, a * 3);
       }
       return null;
     }
