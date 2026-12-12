@@ -104,18 +104,36 @@ def handle(cmd: dict) -> None:
         login = int(str(cmd["login"]).strip())
         password = str(cmd["password"])
         server = str(cmd["server"]).strip()
-        kwargs = {}
+        # Pass the credentials to initialize itself: a bare initialize() only attaches
+        # to whatever account the terminal is on, and fails with -6 if the terminal is
+        # logged out (e.g. after an earlier login to a wrong server).
+        kwargs = {
+            "login": login,
+            "password": password,
+            "server": server,
+            "timeout": 60_000,
+        }
         if path:
             kwargs["path"] = path
         if not mt5.initialize(**kwargs):
-            err(f"MT5 initialize failed: {mt5.last_error()}")
-            return
-        authorized = mt5.login(login, password=password, server=server)
-        if not authorized:
             last = mt5.last_error()
-            mt5.shutdown()
-            err(f"MT5 login failed: {last}")
+            hint = ""
+            if last and last[0] == -6:
+                hint = (
+                    f" — MT5 rejected login {login} on server '{server}'. Check the"
+                    " password and that the server name matches exactly what MT5"
+                    " shows for this account."
+                )
+            err(f"MT5 initialize failed: {last}{hint}")
             return
+        info = mt5.account_info()
+        if info is None or int(info.login) != login:
+            authorized = mt5.login(login, password=password, server=server)
+            if not authorized:
+                last = mt5.last_error()
+                mt5.shutdown()
+                err(f"MT5 login failed: {last}")
+                return
         ok(account=account_payload())
         return
 
