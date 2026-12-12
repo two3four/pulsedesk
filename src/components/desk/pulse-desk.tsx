@@ -217,8 +217,12 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
         body: JSON.stringify({ days: 45 }),
       });
       setDesk(data.desk);
+      const t = data.desk.tournament;
+      const source = t?.dataSource === "mt5" ? "real MT5 history" : "SIMULATED prices";
       setNote(
-        `Locked winner: ${data.desk.tournament?.winnerName ?? "—"} — non-winners paused.`,
+        t?.winnerName
+          ? `Locked winner on ${source}: ${t.winnerName} — other bots paused. Start it to trade.`
+          : `No strategy was profitable on ${source} — nothing locked, bots paused.`,
       );
     });
   }
@@ -267,7 +271,12 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
     });
   }
 
-  const winner = desk.tournament?.results[0];
+  // Equity curve to show: the locked winner's best run (null if nothing won).
+  const winner = desk.tournament?.winnerId
+    ? desk.tournament.results.find((r) => r.strategyId === desk.tournament?.winnerId)
+    : undefined;
+  const fmtDay = (ms?: number) =>
+    ms ? new Date(ms).toISOString().slice(0, 10) : "?";
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6 px-4 py-6 md:px-8 md:py-8">
@@ -659,12 +668,13 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
             {desk.backtestLedger && !desk.tournament && (
               <div className="mb-4 space-y-2 rounded-lg border border-border/70 bg-background/40 p-3">
                 <p className="text-sm font-medium">
-                  Locked ledger · {desk.backtestLedger.days}d · seed{" "}
+                  Build-time ledger · {desk.backtestLedger.days}d · seed{" "}
                   {money(desk.backtestLedger.seedBalance)}
                 </p>
-                <p className="text-xs text-muted-foreground">
-                  Only profit-positive bots/symbols ship in this build. Losers
-                  were dropped.
+                <p className="text-xs text-loss">
+                  Measured on simulated prices — not evidence of real
+                  performance. Connect an MT5 account and run the tournament for
+                  results on real history.
                 </p>
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[520px] text-left text-xs">
@@ -708,14 +718,38 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
             {desk.tournament ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="bg-gold/20 text-gold hover:bg-gold/20">
-                    Winner · {desk.tournament.winnerName}
-                  </Badge>
+                  {desk.tournament.winnerName ? (
+                    <Badge className="bg-gold/20 text-gold hover:bg-gold/20">
+                      Winner · {desk.tournament.winnerName}
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-loss/20 text-loss hover:bg-loss/20">
+                      No profitable strategy · nothing locked
+                    </Badge>
+                  )}
+                  {desk.tournament.dataSource === "mt5" ? (
+                    <Badge variant="outline">Real MT5 history</Badge>
+                  ) : (
+                    <Badge className="bg-loss/20 text-loss hover:bg-loss/20">
+                      Simulated prices — not real results
+                    </Badge>
+                  )}
                   <span className="font-mono text-xs text-muted-foreground">
                     {desk.tournament.results.length} runs · balance seed{" "}
                     {money(desk.tournament.balance)}
+                    {desk.tournament.results[0]?.from
+                      ? ` · ${fmtDay(Math.min(...desk.tournament.results.map((r) => r.from ?? Infinity)))} → ${fmtDay(Math.max(...desk.tournament.results.map((r) => r.to ?? 0)))}`
+                      : ""}
                   </span>
                 </div>
+                {desk.tournament.skipped?.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Not tested:{" "}
+                    {desk.tournament.skipped
+                      .map((s) => `${s.strategyId} ${s.symbol} (${s.reason})`)
+                      .join(" · ")}
+                  </p>
+                )}
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[640px] text-left text-sm">
                     <thead className="border-b border-border text-xs text-muted-foreground">
@@ -730,7 +764,7 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {desk.tournament.results.slice(0, 8).map((r) => (
+                      {desk.tournament.results.slice(0, 12).map((r) => (
                         <tr
                           key={`${r.strategyId}-${r.symbol}`}
                           className="border-b border-border/50 font-mono"
@@ -747,6 +781,11 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
                             className={`py-2 pr-3 ${r.netProfit >= 0 ? "text-profit" : "text-loss"}`}
                           >
                             {money(r.netProfit)}
+                            {r.blownAt ? (
+                              <span className="ml-1 font-sans text-[10px]">
+                                wiped out {fmtDay(r.blownAt)}
+                              </span>
+                            ) : null}
                           </td>
                           <td className="py-2">{r.score}</td>
                         </tr>
@@ -757,7 +796,7 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
                 {winner && (
                   <div className="space-y-1">
                     <div className="flex justify-between text-xs text-muted-foreground">
-                      <span>Top equity path</span>
+                      <span>Winner equity path · {winner.symbol}</span>
                       <span>DD {winner.maxDrawdown}%</span>
                     </div>
                     <EquitySpark points={winner.equityCurve.map((p) => p.equity)} />

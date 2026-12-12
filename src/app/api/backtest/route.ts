@@ -21,7 +21,7 @@ export async function POST(request: Request) {
       );
     }
     const days = Math.min(90, Math.max(7, Number(body.days) || 30));
-    const result = backtestOne(
+    const result = await backtestOne(
       auth.ownerKey,
       body.strategyId,
       body.symbol,

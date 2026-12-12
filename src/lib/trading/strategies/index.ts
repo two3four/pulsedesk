@@ -9,15 +9,16 @@ import {
 import type { Candle, Signal, StrategyMeta } from "../types";
 
 /**
- * Bots retained after 45-day / $10k seed backtest (synthetic Exness-style OHLC).
- * Dropped: ETH Band (−$5.62), FX EURUSD/AUDUSD, Multi USOIL/XAGUSD (losses).
+ * Bots kept after a 45-day / $10k backtest on SIMULATED prices (synthetic OHLC),
+ * which says nothing about real performance. Run the tournament with a live MT5
+ * account connected to test them on real broker history.
  */
 export const STRATEGIES: StrategyMeta[] = [
   {
     id: "gold-pulse",
     name: "Gold Pulse Scalper",
     description:
-      "XAUUSD M5 EMA pullback scalp — backtest ~+$2.8k / 45d on $10k (kept).",
+      "XAUUSD M5: EMA 8/21 cross or pullback, RSI filter; SL 1.2×ATR, TP 1.8×ATR.",
     symbols: ["XAUUSD"],
     timeframe: "M5",
     style: "scalp",
@@ -27,7 +28,7 @@ export const STRATEGIES: StrategyMeta[] = [
     id: "btc-thrust",
     name: "BTC Thrust Momentum",
     description:
-      "BTCUSD thrust momentum 24×7 — backtest ~+$3.4k / 45d on $10k (top score).",
+      "BTCUSD M15, 24×7: 12-bar breakout or near-breakout with RSI momentum; SL 1.5×ATR, TP 2.4×ATR.",
     symbols: ["BTCUSD"],
     timeframe: "M15",
     style: "intraday",

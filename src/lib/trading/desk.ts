@@ -1,4 +1,4 @@
-import { backtestStrategy } from "./backtest";
+import { backtestBars, backtestStrategy } from "./backtest";
 import {
   createLocalMt5Broker,
   probeLocalMt5Bridge,
@@ -6,12 +6,17 @@ import {
 import { PaperBroker } from "./broker/paper";
 import type { BrokerAdapter } from "./broker/types";
 import { generateCandles } from "./market-data";
-import { calcLotSize, DEFAULT_RISK, unrealizedPnl } from "./risk";
+import {
+  calcLotSize,
+  DEFAULT_RISK,
+  MAX_RISK_FRACTION,
+  unrealizedPnl,
+} from "./risk";
 import { computeSmartSl, hitStopOrTarget } from "./smart-sl";
 import { generateSignal, getStrategy, STRATEGIES } from "./strategies";
 import { isMarketOpen, SYMBOLS } from "./symbols";
 import { LAST_BACKTEST_LEDGER } from "./backtest-ledger";
-import { runTournament } from "./tournament";
+import { runTournament, type CandleSource } from "./tournament";
 import type {
   AccountConnection,
   BotInstance,
@@ -420,19 +425,57 @@ export function updateRisk(ownerKey: string, partial: Partial<RiskConfig>) {
   return state.risk;
 }
 
-export function runDeskTournament(ownerKey: string, days = 45) {
+/** Real-history candle source from the first connected live MT5 account, if any. */
+function liveCandleSource(state: DeskState): CandleSource | undefined {
+  const live = connectedSlots(state).find((s) => s.usingLive && s.broker.getCandles);
+  if (!live) return undefined;
+  return (symbol, timeframe, bars) => live.broker.getCandles!(symbol, timeframe, bars);
+}
+
+export async function runDeskTournament(ownerKey: string, days = 45) {
   const state = getState(ownerKey);
   const balance =
     connectedSlots(state).reduce(
       (s, slot) => s + (slot.broker.getAccount()?.balance ?? 0),
       0,
     ) || 10_000;
-  const tournament = runTournament({
+  const getCandles = liveCandleSource(state);
+  const tournament = await runTournament({
     days,
     balance,
     risk: state.risk,
+    getCandles,
   });
   state.tournament = tournament;
+
+  for (const s of tournament.skipped) {
+    pushLog(state, "risk", `Tournament skipped ${s.strategyId} on ${s.symbol}: ${s.reason}`);
+  }
+  if (tournament.dataSource === "simulated") {
+    pushLog(
+      state,
+      "risk",
+      "Tournament ran on SIMULATED prices (no live MT5 account connected) — results say nothing about real performance.",
+    );
+  }
+
+  if (!tournament.winnerId) {
+    // Nothing made money: lock nothing, and stop any running bot.
+    state.lockedStrategyId = null;
+    state.bots = state.bots.map((b) => ({
+      ...b,
+      locked: false,
+      status: b.status === "running" || b.status === "locked" ? "paused" : b.status,
+      name: getStrategy(b.strategyId).name,
+    }));
+    pushLog(
+      state,
+      "risk",
+      `No strategy was profitable over ${days} days of ${tournament.dataSource === "mt5" ? "real MT5" : "simulated"} history — nothing locked, bots paused.`,
+    );
+    return tournament;
+  }
+
   state.lockedStrategyId = tournament.winnerId;
 
   state.bots = state.bots.map((b) => {
@@ -454,7 +497,7 @@ export function runDeskTournament(ownerKey: string, days = 45) {
   pushLog(
     state,
     "info",
-    `Tournament locked winner: ${tournament.winnerName} (${tournament.winnerId})`,
+    `Tournament (${tournament.dataSource === "mt5" ? "real MT5 history" : "simulated prices"}) locked winner: ${tournament.winnerName} (${tournament.winnerId})`,
   );
   const winnerBot = state.bots.find((b) => b.strategyId === tournament.winnerId);
   if (winnerBot?.symbols.every((sym) => !isMarketOpen(sym))) {
@@ -656,14 +699,27 @@ export async function tickDesk(ownerKey: string) {
 
         const equity = (await slot.broker.syncEquity()).equity;
         const riskPct = slot.riskPercent || bot.riskPercent || state.risk.riskPercent;
+        const q = await slot.broker.getQuote(symbol);
+        const entry = signal.side === "buy" ? q.ask : q.bid;
         const lots = calcLotSize({
           equity,
           riskPercent: riskPct,
           symbol,
           slDistance: signal.slDistance,
+          price: entry,
         });
-        const q = await slot.broker.getQuote(symbol);
-        const entry = signal.side === "buy" ? q.ask : q.bid;
+        if (lots <= 0) {
+          const warnKey = `${ownerKey}:minlot:${bot.id}:${symbol}:${slot.id}`;
+          if (Date.now() - (feedWarnedAt.get(warnKey) ?? 0) > 60_000) {
+            feedWarnedAt.set(warnKey, Date.now());
+            pushLog(
+              state,
+              "risk",
+              `${bot.name} → ${slot.broker.getAccount()?.login ?? slot.id}: ${signal.side.toUpperCase()} ${symbol} skipped — even the minimum lot would risk more than ${MAX_RISK_FRACTION * 100}% of equity ($${equity.toFixed(2)}).`,
+            );
+          }
+          continue;
+        }
         const sl =
           signal.side === "buy"
             ? entry - signal.slDistance
@@ -740,19 +796,33 @@ export async function listPositions(ownerKey: string): Promise<Position[]> {
   return all;
 }
 
-export function backtestOne(ownerKey: string, strategyId: string, symbol: string, days = 30) {
+export async function backtestOne(
+  ownerKey: string,
+  strategyId: string,
+  symbol: string,
+  days = 30,
+) {
   const state = getState(ownerKey);
   const balance =
     connectedSlots(state).reduce(
       (s, slot) => s + (slot.broker.getAccount()?.balance ?? 0),
       0,
     ) || 10_000;
+  const getCandles = liveCandleSource(state);
+  const candles = getCandles
+    ? await getCandles(
+        symbol,
+        getStrategy(strategyId).timeframe,
+        backtestBars(getStrategy(strategyId).timeframe, days),
+      )
+    : undefined;
   return backtestStrategy({
     strategyId,
     symbol,
     days,
     balance,
     risk: state.risk,
+    candles,
   });
 }
 

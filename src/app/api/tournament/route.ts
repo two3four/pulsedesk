@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json().catch(() => ({}))) as { days?: number };
     const days = Math.min(90, Math.max(7, Number(body.days) || 45));
-    const tournament = runDeskTournament(auth.ownerKey, days);
+    const tournament = await runDeskTournament(auth.ownerKey, days);
     return privateJson({ tournament, desk: getDeskSnapshot(auth.ownerKey) });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Tournament failed";

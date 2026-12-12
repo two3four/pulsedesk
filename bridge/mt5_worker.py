@@ -28,23 +28,30 @@ def ok(**payload) -> None:
 
 _RESOLVED: dict[str, str] = {}
 
+# Desk names that a broker lists under a different base name (Exness: NAS100 = USTEC).
+_ALIASES: dict[str, list[str]] = {"NAS100": ["USTEC"], "US30": ["DJ30", "US30"]}
+_REVERSE_ALIASES = {alt: desk for desk, alts in _ALIASES.items() for alt in alts}
+
 
 def resolve_symbol(symbol: str) -> str | None:
     """Map a desk symbol (BTCUSD) to this account's broker symbol (e.g. BTCUSDm on Exness).
 
-    Accepts the exact name, or the name plus a lowercase/dot suffix only, so BTCUSD
-    never matches BTCUSDTm. Returns None if nothing suitable can be selected.
+    Accepts the exact name (or a known alias), or that name plus a lowercase/dot
+    suffix only, so BTCUSD never matches BTCUSDTm. Returns None if nothing suitable
+    can be selected.
     """
     if symbol in _RESOLVED:
         return _RESOLVED[symbol]
-    candidates = [symbol]
-    for info in mt5.symbols_get(f"{symbol}*") or []:
-        name = str(info.name)
-        suffix = name[len(symbol):]
-        if name.startswith(symbol) and suffix and all(
-            ch.islower() or ch in "._" for ch in suffix
-        ):
-            candidates.append(name)
+    candidates = []
+    for base in [symbol, *_ALIASES.get(symbol, [])]:
+        candidates.append(base)
+        for info in mt5.symbols_get(f"{base}*") or []:
+            name = str(info.name)
+            suffix = name[len(base):]
+            if name.startswith(base) and suffix and all(
+                ch.islower() or ch in "._" for ch in suffix
+            ):
+                candidates.append(name)
     for name in candidates:
         if mt5.symbol_info(name) is not None and mt5.symbol_select(name, True):
             _RESOLVED[symbol] = name
@@ -74,6 +81,7 @@ def position_payload(pos) -> dict:
     side = "buy" if pos.type == mt5.POSITION_TYPE_BUY else "sell"
     # Report the desk name (BTCUSDm -> BTCUSD) so the desk's per-symbol checks match.
     desk_symbol = str(pos.symbol).rstrip("abcdefghijklmnopqrstuvwxyz._") or str(pos.symbol)
+    desk_symbol = _REVERSE_ALIASES.get(desk_symbol, desk_symbol)
     return {
         "id": str(pos.ticket),
         "symbol": desk_symbol,
@@ -172,7 +180,8 @@ def handle(cmd: dict) -> None:
     if action == "candles":
         symbol = str(cmd["symbol"]).strip()
         tf_name = str(cmd.get("timeframe") or "M15").upper()
-        count = max(1, min(int(cmd.get("count") or 120), 1000))
+        # Up to ~70 days of M5 for backtests; live signals ask for 120.
+        count = max(1, min(int(cmd.get("count") or 120), 20000))
         timeframes = {
             "M1": mt5.TIMEFRAME_M1,
             "M5": mt5.TIMEFRAME_M5,

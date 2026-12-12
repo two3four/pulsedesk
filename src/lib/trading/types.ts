@@ -115,6 +115,15 @@ export interface BacktestResult {
   expectancy: number;
   score: number;
   equityCurve: { t: number; equity: number }[];
+  /** "mt5" = real broker candles; "simulated" = synthetic feed (not evidence of anything). */
+  dataSource: "mt5" | "simulated";
+  /** First/last bar tested (ms). */
+  from?: number;
+  to?: number;
+  /** Signals skipped because even the minimum lot exceeded the per-trade risk cap. */
+  skippedTooRisky?: number;
+  /** Set if equity reached zero (run stopped there). */
+  blownAt?: number;
 }
 
 export interface BotInstance {
@@ -142,8 +151,12 @@ export interface TournamentResult {
   days: number;
   balance: number;
   results: BacktestResult[];
-  winnerId: string;
-  winnerName: string;
+  /** null when no strategy was profitable — nothing gets locked. */
+  winnerId: string | null;
+  winnerName: string | null;
+  dataSource: "mt5" | "simulated";
+  /** Strategy/symbol pairs that could not be tested, with the reason. */
+  skipped: { strategyId: string; symbol: string; reason: string }[];
 }
 
 export interface TradeLogEntry {
