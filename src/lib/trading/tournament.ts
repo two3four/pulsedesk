@@ -9,6 +9,9 @@ import type {
   TournamentResult,
 } from "./types";
 
+/** A run must cover at least this fraction of the requested days to count. */
+const MIN_SPAN_FRACTION = 0.8;
+
 export type CandleSource = (
   symbol: string,
   timeframe: Timeframe,
@@ -56,6 +59,18 @@ export async function runTournament(params?: {
             strategyId: strategy.id,
             symbol,
             reason: `only ${candles.length} bars of history`,
+          });
+          continue;
+        }
+        // Comparing a 10-day run with a 45-day run is meaningless: require most of
+        // the requested span (calendar days, so weekend gaps don't count against it).
+        const spanDays =
+          (candles[candles.length - 1]!.time - candles[0]!.time) / 86_400_000;
+        if (spanDays < days * MIN_SPAN_FRACTION) {
+          skipped.push({
+            strategyId: strategy.id,
+            symbol,
+            reason: `only ${spanDays.toFixed(1)} of ${days} days of history — reconnect the account so the bridge serves full history`,
           });
           continue;
         }

@@ -756,6 +756,7 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
                       <tr>
                         <th className="py-2 pr-3 font-medium">Strategy</th>
                         <th className="py-2 pr-3 font-medium">Symbol</th>
+                        <th className="py-2 pr-3 font-medium">Days</th>
                         <th className="py-2 pr-3 font-medium">Trades</th>
                         <th className="py-2 pr-3 font-medium">Win%</th>
                         <th className="py-2 pr-3 font-medium">PF</th>
@@ -774,6 +775,14 @@ export function PulseDesk({ initial }: { initial: DeskSnapshot }) {
                             {r.strategyName}
                           </td>
                           <td className="py-2 pr-3">{r.symbol}</td>
+                          <td
+                            className="py-2 pr-3"
+                            title={`${fmtDay(r.from)} → ${fmtDay(r.to)}`}
+                          >
+                            {r.from && r.to
+                              ? ((r.to - r.from) / 86_400_000).toFixed(0)
+                              : "—"}
+                          </td>
                           <td className="py-2 pr-3">{r.trades}</td>
                           <td className="py-2 pr-3">{r.winRate}</td>
                           <td className="py-2 pr-3">{r.profitFactor}</td>
