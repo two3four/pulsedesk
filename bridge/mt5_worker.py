@@ -219,6 +219,8 @@ def handle(cmd: dict) -> None:
                 "(MT5 is still downloading it)"
             )
             return
+        sym_info = mt5.symbol_info(broker_symbol)
+        point = float(sym_info.point) if sym_info else 0.0
         ok(
             candles=[
                 {
@@ -228,6 +230,8 @@ def handle(cmd: dict) -> None:
                     "low": float(r["low"]),
                     "close": float(r["close"]),
                     "volume": float(r["tick_volume"]),
+                    # MT5 stores the bar's spread in points; send it in price units.
+                    "spread": round(int(r["spread"]) * point, 10) if point else None,
                 }
                 for r in rates
             ]

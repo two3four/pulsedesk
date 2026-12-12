@@ -13,6 +13,8 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  /** Broker spread recorded for this bar, in price units (real MT5 candles only). */
+  spread?: number | null;
 }
 
 export interface SymbolSpec {

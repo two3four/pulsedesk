@@ -10,7 +10,7 @@ export const SYMBOLS: SymbolSpec[] = [
     minLot: 0.01,
     maxLot: 200,
     lotStep: 0.01,
-    typicalSpread: 0.18,
+    typicalSpread: 0.24, // median XAUUSDm spread measured on an Exness demo, Dec 2026
     pipSize: 0.01,
     session: "24x5",
   },
@@ -34,7 +34,7 @@ export const SYMBOLS: SymbolSpec[] = [
     minLot: 0.01,
     maxLot: 50,
     lotStep: 0.01,
-    typicalSpread: 12,
+    typicalSpread: 6.4, // median BTCUSDm spread measured on an Exness demo, Dec 2026
     pipSize: 1,
     session: "24x7",
   },

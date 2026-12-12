@@ -78,16 +78,31 @@ export function generateCandles(
   return candles;
 }
 
+/**
+ * Offsets that turn a candle's prices into bid and ask prices.
+ * Real MT5 candles are bid prices with a recorded spread: bid = price, ask = price + spread.
+ * Simulated candles are mid prices: bid/ask = price ∓ half the symbol's typical spread.
+ */
+export function candleQuoteOffsets(
+  symbol: string,
+  candle: Candle,
+): { bid: number; ask: number } {
+  if (candle.spread != null && candle.spread >= 0) {
+    return { bid: 0, ask: candle.spread };
+  }
+  const half = getSymbol(symbol).typicalSpread / 2;
+  return { bid: -half, ask: half };
+}
+
 export function quoteFromCandle(
   symbol: string,
   candle: Candle,
 ): { bid: number; ask: number } {
   const spec = getSymbol(symbol);
-  const mid = candle.close;
-  const half = spec.typicalSpread / 2;
+  const off = candleQuoteOffsets(symbol, candle);
   return {
-    bid: +(mid - half).toFixed(spec.digits),
-    ask: +(mid + half).toFixed(spec.digits),
+    bid: +(candle.close + off.bid).toFixed(spec.digits),
+    ask: +(candle.close + off.ask).toFixed(spec.digits),
   };
 }
 

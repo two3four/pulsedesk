@@ -1,4 +1,8 @@
-import { generateCandles, quoteFromCandle } from "./market-data";
+import {
+  candleQuoteOffsets,
+  generateCandles,
+  quoteFromCandle,
+} from "./market-data";
 import { calcLotSize, unrealizedPnl } from "./risk";
 import { generateSignal, getStrategy } from "./strategies";
 import { getSymbol } from "./symbols";
@@ -41,22 +45,23 @@ export function backtestBars(timeframe: Timeframe, days: number): number {
  * target we can't know the order, so assume the stop (conservative).
  */
 function barHit(
+  symbol: string,
   side: Position["side"],
   candle: Candle,
-  halfSpread: number,
   sl: number,
   tp: number,
 ): "sl" | "tp" | null {
+  const off = candleQuoteOffsets(symbol, candle);
   if (side === "buy") {
     // Longs exit on the bid.
-    const low = candle.low - halfSpread;
-    const high = candle.high - halfSpread;
+    const low = candle.low + off.bid;
+    const high = candle.high + off.bid;
     if (sl > 0 && low <= sl) return "sl";
     if (tp > 0 && high >= tp) return "tp";
   } else {
     // Shorts exit on the ask.
-    const low = candle.low + halfSpread;
-    const high = candle.high + halfSpread;
+    const low = candle.low + off.ask;
+    const high = candle.high + off.ask;
     if (sl > 0 && high >= sl) return "sl";
     if (tp > 0 && low <= tp) return "tp";
   }
@@ -85,7 +90,6 @@ export function backtestStrategy(params: {
   const candles =
     params.candles ??
     generateCandles(symbol, strategy.timeframe, backtestBars(strategy.timeframe, days));
-  const halfSpread = getSymbol(symbol).typicalSpread / 2;
 
   let position: Position | null = null;
   let wins = 0;
@@ -127,7 +131,7 @@ export function backtestStrategy(params: {
     if (position !== null) {
       const open: Position = position;
       // 1) Did this bar reach the stop or target set before it opened?
-      const hit = barHit(open.side, candle, halfSpread, open.sl, open.tp);
+      const hit = barHit(symbol, open.side, candle, open.sl, open.tp);
       if (hit) {
         closeTrade(hit === "sl" ? open.sl : open.tp);
       } else {
