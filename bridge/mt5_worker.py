@@ -231,7 +231,9 @@ def handle(cmd: dict) -> None:
         lots = float(cmd["lots"])
         sl = float(cmd.get("sl") or 0)
         tp = float(cmd.get("tp") or 0)
-        comment = str(cmd.get("comment") or "PulseDesk")[:31]
+        # MT5 rejects non-ASCII comments ("Invalid comment argument") and keeps 31 chars.
+        raw_comment = str(cmd.get("comment") or "PulseDesk")
+        comment = "".join(ch for ch in raw_comment if 32 <= ord(ch) < 127)[:31] or "PulseDesk"
         magic = int(cmd.get("magic") or 240812)
         broker_symbol = resolve_symbol(symbol)
         if not broker_symbol:
@@ -243,6 +245,17 @@ def handle(cmd: dict) -> None:
         if info is None or tick is None:
             err(f"No market data for {symbol}")
             return
+        term = mt5.terminal_info()
+        if term is not None and not term.trade_allowed:
+            err(
+                "Algo Trading is off in MT5 — click the Algo Trading button in the"
+                " MT5 toolbar (MT5 turns it off whenever the account is switched)"
+            )
+            return
+        if sl:
+            sl = round(sl, info.digits)
+        if tp:
+            tp = round(tp, info.digits)
         order_type = mt5.ORDER_TYPE_BUY if side == "buy" else mt5.ORDER_TYPE_SELL
         price = tick.ask if side == "buy" else tick.bid
         request = {

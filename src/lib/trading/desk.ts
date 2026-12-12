@@ -673,16 +673,33 @@ export async function tickDesk(ownerKey: string) {
             ? entry + signal.tpDistance
             : entry - signal.tpDistance;
 
-        const pos = await slot.broker.openPosition({
-          symbol,
-          side: signal.side,
-          lots,
-          sl,
-          tp,
-          botId: bot.id,
-          strategyId: bot.strategyId,
-          comment: `slDist=${signal.slDistance}|${signal.reason}`,
-        });
+        let pos: Position;
+        try {
+          pos = await slot.broker.openPosition({
+            symbol,
+            side: signal.side,
+            lots,
+            sl,
+            tp,
+            botId: bot.id,
+            strategyId: bot.strategyId,
+            // Smart SL reads slDist back from the MT5 comment; keep it short.
+            comment: `slDist=${+signal.slDistance.toFixed(5)}|${signal.reason}`,
+          });
+        } catch (err) {
+          // Show the rejection in the desk log (once a minute) instead of failing the whole tick.
+          const warnKey = `${ownerKey}:open:${bot.id}:${symbol}:${slot.id}`;
+          if (Date.now() - (feedWarnedAt.get(warnKey) ?? 0) > 60_000) {
+            feedWarnedAt.set(warnKey, Date.now());
+            const login = slot.broker.getAccount()?.login ?? slot.id;
+            pushLog(
+              state,
+              "error",
+              `${bot.name} → ${login}: ${signal.side.toUpperCase()} ${symbol} not placed — ${err instanceof Error ? err.message : "order failed"}`,
+            );
+          }
+          continue;
+        }
         pos.accountId = slot.id;
         pos.accountLogin = slot.broker.getAccount()?.login ?? pos.accountLogin;
         openedThisTick += 1;
