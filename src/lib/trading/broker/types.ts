@@ -1,4 +1,4 @@
-import type { AccountConnection, Position, Side } from "../types";
+import type { AccountConnection, Candle, Position, Side, Timeframe } from "../types";
 
 export interface BrokerQuote {
   symbol: string;
@@ -30,6 +30,8 @@ export interface BrokerAdapter {
   disconnect(): Promise<void>;
   getAccount(): AccountConnection | null;
   getQuote(symbol: string): Promise<BrokerQuote>;
+  /** Completed real candles, oldest first. Only brokers with a live price feed implement this. */
+  getCandles?(symbol: string, timeframe: Timeframe, count: number): Promise<Candle[]>;
   openPosition(
     params: OpenOrderParams & {
       botId: string;

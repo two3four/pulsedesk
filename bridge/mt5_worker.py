@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import traceback
 
 try:
@@ -23,6 +24,32 @@ def err(message: str, **extra) -> None:
 
 def ok(**payload) -> None:
     reply({"ok": True, **payload})
+
+
+_RESOLVED: dict[str, str] = {}
+
+
+def resolve_symbol(symbol: str) -> str | None:
+    """Map a desk symbol (BTCUSD) to this account's broker symbol (e.g. BTCUSDm on Exness).
+
+    Accepts the exact name, or the name plus a lowercase/dot suffix only, so BTCUSD
+    never matches BTCUSDTm. Returns None if nothing suitable can be selected.
+    """
+    if symbol in _RESOLVED:
+        return _RESOLVED[symbol]
+    candidates = [symbol]
+    for info in mt5.symbols_get(f"{symbol}*") or []:
+        name = str(info.name)
+        suffix = name[len(symbol):]
+        if name.startswith(symbol) and suffix and all(
+            ch.islower() or ch in "._" for ch in suffix
+        ):
+            candidates.append(name)
+    for name in candidates:
+        if mt5.symbol_info(name) is not None and mt5.symbol_select(name, True):
+            _RESOLVED[symbol] = name
+            return name
+    return None
 
 
 def account_payload() -> dict:
@@ -45,9 +72,12 @@ def account_payload() -> dict:
 
 def position_payload(pos) -> dict:
     side = "buy" if pos.type == mt5.POSITION_TYPE_BUY else "sell"
+    # Report the desk name (BTCUSDm -> BTCUSD) so the desk's per-symbol checks match.
+    desk_symbol = str(pos.symbol).rstrip("abcdefghijklmnopqrstuvwxyz._") or str(pos.symbol)
     return {
         "id": str(pos.ticket),
-        "symbol": pos.symbol,
+        "symbol": desk_symbol,
+        "brokerSymbol": str(pos.symbol),
         "side": side,
         "lots": float(pos.volume),
         "entry": float(pos.price_open),
@@ -103,10 +133,11 @@ def handle(cmd: dict) -> None:
 
     if action == "quote":
         symbol = str(cmd["symbol"]).strip()
-        if not mt5.symbol_select(symbol, True):
+        broker_symbol = resolve_symbol(symbol)
+        if not broker_symbol:
             err(f"Symbol not available: {symbol}")
             return
-        tick = mt5.symbol_info_tick(symbol)
+        tick = mt5.symbol_info_tick(broker_symbol)
         if tick is None:
             err(f"No tick for {symbol}: {mt5.last_error()}")
             return
@@ -120,6 +151,62 @@ def handle(cmd: dict) -> None:
         )
         return
 
+    if action == "candles":
+        symbol = str(cmd["symbol"]).strip()
+        tf_name = str(cmd.get("timeframe") or "M15").upper()
+        count = max(1, min(int(cmd.get("count") or 120), 1000))
+        timeframes = {
+            "M1": mt5.TIMEFRAME_M1,
+            "M5": mt5.TIMEFRAME_M5,
+            "M15": mt5.TIMEFRAME_M15,
+            "H1": mt5.TIMEFRAME_H1,
+            "H4": mt5.TIMEFRAME_H4,
+        }
+        tf = timeframes.get(tf_name)
+        if tf is None:
+            err(f"Unsupported timeframe: {tf_name}")
+            return
+        broker_symbol = resolve_symbol(symbol)
+        if not broker_symbol:
+            err(f"Symbol not available: {symbol}")
+            return
+        tf_seconds = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400}[tf_name]
+        rates = None
+        for attempt in range(2):
+            # Start at position 1: completed bars only (position 0 is still forming).
+            rates = mt5.copy_rates_from_pos(broker_symbol, tf, 1, count)
+            if rates is None or len(rates) == 0:
+                err(f"No candles for {symbol} {tf_name}: {mt5.last_error()}")
+                return
+            # A first request can return stale local history while MT5 downloads the
+            # rest. Bar times and tick times are both broker-server time.
+            tick = mt5.symbol_info_tick(broker_symbol)
+            now = int(tick.time) if tick else 0
+            if now and int(rates[-1]["time"]) >= now - 2 * tf_seconds:
+                break
+            if attempt == 0:
+                time.sleep(2)
+        else:
+            err(
+                f"Candle history for {symbol} {tf_name} is not up to date yet "
+                "(MT5 is still downloading it)"
+            )
+            return
+        ok(
+            candles=[
+                {
+                    "time": int(r["time"]) * 1000,
+                    "open": float(r["open"]),
+                    "high": float(r["high"]),
+                    "low": float(r["low"]),
+                    "close": float(r["close"]),
+                    "volume": float(r["tick_volume"]),
+                }
+                for r in rates
+            ]
+        )
+        return
+
     if action == "open":
         symbol = str(cmd["symbol"]).strip()
         side = str(cmd["side"]).lower()
@@ -128,9 +215,11 @@ def handle(cmd: dict) -> None:
         tp = float(cmd.get("tp") or 0)
         comment = str(cmd.get("comment") or "PulseDesk")[:31]
         magic = int(cmd.get("magic") or 240812)
-        if not mt5.symbol_select(symbol, True):
+        broker_symbol = resolve_symbol(symbol)
+        if not broker_symbol:
             err(f"Symbol not available: {symbol}")
             return
+        symbol = broker_symbol
         info = mt5.symbol_info(symbol)
         tick = mt5.symbol_info_tick(symbol)
         if info is None or tick is None:

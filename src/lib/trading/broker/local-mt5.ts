@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import type { AccountConnection, Position, Side } from "../types";
+import type { AccountConnection, Candle, Position, Side, Timeframe } from "../types";
 import type { BrokerAdapter, BrokerQuote, OpenOrderParams } from "./types";
 
 const BRIDGE =
@@ -205,6 +205,19 @@ export class LocalMt5Broker implements BrokerAdapter {
       body: JSON.stringify({ sessionId, symbol }),
     });
     return data.quote;
+  }
+
+  async getCandles(
+    symbol: string,
+    timeframe: Timeframe,
+    count: number,
+  ): Promise<Candle[]> {
+    const sessionId = this.requireSession();
+    const data = await bridgeFetch<{ candles: Candle[] }>("/candles", {
+      method: "POST",
+      body: JSON.stringify({ sessionId, symbol, timeframe, count }),
+    });
+    return data.candles ?? [];
   }
 
   async openPosition(

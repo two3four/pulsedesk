@@ -240,6 +240,17 @@ class Handler(BaseHTTPRequestHandler):
                     body, {"action": "quote", "symbol": body.get("symbol")}
                 )
                 return
+            if path == "/candles":
+                self.handle_session_call(
+                    body,
+                    {
+                        "action": "candles",
+                        "symbol": body.get("symbol"),
+                        "timeframe": body.get("timeframe"),
+                        "count": body.get("count"),
+                    },
+                )
+                return
             if path == "/open":
                 self.handle_open(body)
                 return

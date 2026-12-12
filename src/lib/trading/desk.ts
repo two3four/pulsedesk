@@ -15,11 +15,18 @@ import { runTournament } from "./tournament";
 import type {
   AccountConnection,
   BotInstance,
+  Candle,
   Position,
   RiskConfig,
+  Timeframe,
   TournamentResult,
   TradeLogEntry,
 } from "./types";
+
+/** Last completed bar each bot traded on, per symbol, so one bar gives at most one entry. */
+const lastTradedBar = new Map<string, number>();
+/** Throttle for "no real candles" warnings so a broken feed doesn't flood the log. */
+const feedWarnedAt = new Map<string, number>();
 
 function uid(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
@@ -587,6 +594,42 @@ export async function tickDesk(ownerKey: string) {
   // Paper-only sessions can simulate weekend FX/metal fills; live MT5 respects sessions
   const paperOnly = slots.length > 0 && slots.every((s) => !s.usingLive);
 
+  // With a live MT5 account connected, signals come from real completed MT5 candles.
+  // Paper-only sessions keep the simulated feed. A live session never falls back to
+  // simulated prices: if real candles can't be fetched, that symbol is skipped.
+  const liveFeed = slots.find((s) => s.usingLive && s.broker.getCandles);
+  const candleCache = new Map<string, Candle[] | null>();
+  const candlesFor = async (
+    symbol: string,
+    timeframe: Timeframe,
+  ): Promise<Candle[] | null> => {
+    if (!liveFeed) return generateCandles(symbol, timeframe, 120);
+    const key = `${symbol}:${timeframe}`;
+    if (candleCache.has(key)) return candleCache.get(key)!;
+    let candles: Candle[] | null = null;
+    let problem = "";
+    try {
+      const real = await liveFeed.broker.getCandles!(symbol, timeframe, 120);
+      if (real.length >= 60) candles = real;
+      else problem = `only ${real.length} candles available`;
+    } catch (err) {
+      problem = err instanceof Error ? err.message : "candle fetch failed";
+    }
+    if (!candles) {
+      const warnKey = `${ownerKey}:${key}`;
+      if (Date.now() - (feedWarnedAt.get(warnKey) ?? 0) > 60_000) {
+        feedWarnedAt.set(warnKey, Date.now());
+        pushLog(
+          state,
+          "error",
+          `No real ${timeframe} candles for ${symbol} (${problem}) — skipping signals. Restart the MT5 bridge if this persists.`,
+        );
+      }
+    }
+    candleCache.set(key, candles);
+    return candles;
+  };
+
   for (const bot of running) {
     bot.lastTick = Date.now();
 
@@ -594,7 +637,11 @@ export async function tickDesk(ownerKey: string) {
       if (!isMarketOpen(symbol, Date.now(), { ignoreSession: paperOnly })) continue;
 
       const strategy = getStrategy(bot.strategyId);
-      const candles = generateCandles(symbol, strategy.timeframe, 120);
+      const candles = await candlesFor(symbol, strategy.timeframe);
+      if (!candles) continue;
+      const barTime = candles[candles.length - 1]!.time;
+      const barKey = `${ownerKey}:${bot.id}:${symbol}`;
+      if (liveFeed && lastTradedBar.get(barKey) === barTime) continue;
       const signal = generateSignal(bot.strategyId, symbol, candles);
       if (!signal || signal.confidence < 0.52) continue;
 
@@ -639,6 +686,7 @@ export async function tickDesk(ownerKey: string) {
         pos.accountId = slot.id;
         pos.accountLogin = slot.broker.getAccount()?.login ?? pos.accountLogin;
         openedThisTick += 1;
+        lastTradedBar.set(barKey, barTime);
         bot.lastSignal = signal.reason;
         pushLog(
           state,
