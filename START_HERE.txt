@@ -1,0 +1,3 @@
+1) Double-click START-PULSE-DESK.bat
+2) Connect MT5 accounts in the dashboard
+No MetaAPI — local Exness MT5 only.

@@ -1,0 +1,5 @@
+AccountLogin,Balance,RiskPercent,Enabled,Strategy,Notes
+12345678,200,1.0,YES,Gold Pulse,Small account — 1% risk
+87654321,1000,1.0,YES,BTC Thrust,Medium account
+11223344,5000,0.5,YES,Multi Breakout,Larger — lower risk %
+99887766,500,1.0,NO,FX Rider,Paused — set Enabled=YES to trade

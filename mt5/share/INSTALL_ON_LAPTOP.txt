@@ -1,0 +1,56 @@
+PULSE DESK FINAL — install on another Windows laptop (Exness MT5, no API)
+=========================================================================
+
+ONE-CLICK INSTALL
+1. Unzip PulseDesk-MT5-FINAL.zip (put folder on Desktop or D:\ is fine)
+2. Double-click:  INSTALL-PULSE-DESK.bat
+3. Pick your Exness MT5 terminal (or A = all)
+4. Follow the on-screen NEXT STEPS (edit Excel → compile EA → Algo Trading)
+
+WHAT'S IN THIS ZIP
+- INSTALL-PULSE-DESK.bat               ← run this first
+- MQL5\Experts\PulseDesk\PulseDesk.mq5 ← Expert Advisor
+- MQL5\Include\PulseDesk\*.mqh         ← helpers
+- MQL5\Files\PulseDesk_Accounts.csv    ← account list for MT5
+- PulseDesk_Accounts.xlsx              ← Excel: AccountLogin + Balance + Risk%
+- PulseDesk_Accounts.csv               ← same data (MT5 reads CSV)
+- README.md
+
+MULTI-ACCOUNT
+MT5 can only trade the account logged into THAT terminal.
+For several Exness accounts:
+  1) Log each account into its own MT5 (or separate portable MT5 folders)
+  2) Run INSTALL-PULSE-DESK.bat once per terminal (or choose A = all)
+  3) Keep the same Excel/CSV so each login gets its own Balance + Risk%
+
+MANUAL STEPS (if you skip the bat)
+1. Edit PulseDesk_Accounts.xlsx
+   - AccountLogin = your Exness MT5 number
+   - Balance      = account balance in USD
+   - RiskPercent  = e.g. 1 for 1%
+   - Enabled      = YES or NO
+   Do NOT put passwords in the Excel file.
+
+2. Save As → CSV UTF-8 → name it exactly: PulseDesk_Accounts.csv
+
+3. Open Exness MT5 → File → Open Data Folder
+
+4. Copy into that folder:
+   - Experts\PulseDesk  →  MQL5\Experts\PulseDesk
+   - Include\PulseDesk  →  MQL5\Include\PulseDesk
+   - PulseDesk_Accounts.csv → MQL5\Files\PulseDesk_Accounts.csv
+
+5. MetaEditor (F4) → open PulseDesk.mq5 → Compile (F7) → 0 errors
+
+6. Enable Algo Trading on the toolbar
+
+7. Open the right chart (see README.md), drag PulseDesk onto it
+   Inputs: Strategy, and keep "Use accounts file" = true
+
+CHARTS
+  Gold Pulse      → XAUUSD  M5
+  BTC Thrust       → BTCUSD  M15
+  FX Rider         → GBPUSD / USDJPY / USDCHF  H1
+  Multi Breakout   → XAUUSD / NAS100 / US500  M15
+
+Test on DEMO first.
